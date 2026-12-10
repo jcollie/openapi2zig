@@ -201,4 +201,84 @@ pub const runtime_types =
     \\    };
     \\}
     \\
+    \\/// What carries a client's requests to the server and back. A client whose
+    \\/// `transport` is null uses a `std.http.Client` of its own; setting one
+    \\/// sends every request through it instead, streams included.
+    \\///
+    \\/// `fetch` sends one request and receives its response. A transport:
+    \\///
+    \\/// - follows up to three redirects for a request with no body, turning the
+    \\///   method into GET where HTTP says to, and sends none of the request's
+    \\///   headers after a redirect that leaves the original origin, so that
+    \\///   credentials never reach another server;
+    \\/// - sends a `.none` body as an empty one, framed, on a method that
+    \\///   normally carries a body, such as POST or PUT;
+    \\/// - undoes any content coding of the response;
+    \\/// - writes the response body into `body_writer`, unless that is null or
+    \\///   `discard_error_body` is set and the status is not a success, in which
+    \\///   case it reads the body and discards it;
+    \\/// - returns the response's status and a copy of its headers, allocated
+    \\///   with `allocator`, which `Response.deinit` frees.
+    \\pub const Transport = struct {
+    \\    ptr: *anyopaque,
+    \\    vtable: *const Transport.VTable,
+    \\
+    \\    // The declarations inside are named through `Transport`, because a
+    \\    // description may have models called `Request` or `Response` of its own.
+    \\    pub const VTable = struct {
+    \\        fetch: *const fn (ptr: *anyopaque, allocator: std.mem.Allocator, request: Transport.Request, body_writer: ?*std.Io.Writer) anyerror!Transport.Response,
+    \\    };
+    \\
+    \\    pub const Body = union(enum) {
+    \\        none,
+    \\        bytes: []const u8,
+    \\        /// Exactly `length` bytes read from `reader`. A request with such a
+    \\        /// body cannot be sent twice, so it is never retried.
+    \\        reader: struct { reader: *std.Io.Reader, length: u64 },
+    \\
+    \\        pub fn len(self: Body) u64 {
+    \\            return switch (self) {
+    \\                .none => 0,
+    \\                .bytes => |bytes| bytes.len,
+    \\                .reader => |source| source.length,
+    \\            };
+    \\        }
+    \\
+    \\        /// Writes the body out, reading it from its reader if it has one.
+    \\        pub fn writeTo(self: Body, writer: *std.Io.Writer) std.Io.Reader.StreamError!void {
+    \\            switch (self) {
+    \\                .none => {},
+    \\                .bytes => |bytes| try writer.writeAll(bytes),
+    \\                .reader => |source| try source.reader.streamExact64(writer, source.length),
+    \\            }
+    \\        }
+    \\    };
+    \\
+    \\    pub const Request = struct {
+    \\        method: std.http.Method,
+    \\        uri: std.Uri,
+    \\        headers: []const std.http.Header,
+    \\        body: Transport.Body = .none,
+    \\        /// Only a 2xx response's body goes to the writer; any other is read
+    \\        /// and discarded.
+    \\        discard_error_body: bool = false,
+    \\    };
+    \\
+    \\    pub const Response = struct {
+    \\        status: std.http.Status,
+    \\        /// In the order they were received, pointing into `header_storage`.
+    \\        headers: []std.http.Header,
+    \\        header_storage: []u8,
+    \\
+    \\        pub fn deinit(self: Response, allocator: std.mem.Allocator) void {
+    \\            allocator.free(self.headers);
+    \\            allocator.free(self.header_storage);
+    \\        }
+    \\    };
+    \\
+    \\    pub fn fetch(self: Transport, allocator: std.mem.Allocator, request: Transport.Request, body_writer: ?*std.Io.Writer) anyerror!Transport.Response {
+    \\        return self.vtable.fetch(self.ptr, allocator, request, body_writer);
+    \\    }
+    \\};
+    \\
 ;

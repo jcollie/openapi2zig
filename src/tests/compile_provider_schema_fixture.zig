@@ -2,6 +2,7 @@ const std = @import("std");
 const fixture = @import("provider_fixture");
 comptime {
     _ = @import("provider_http_tests.zig");
+    _ = @import("transport_tests.zig");
 }
 
 test "fresh provider model declarations compile with collision references intact" {

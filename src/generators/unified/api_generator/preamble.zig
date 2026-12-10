@@ -53,8 +53,9 @@ pub fn generateRuntimeReexports(self: *UnifiedApiGenerator) !void {
         \\const parseSseBytesTyped = {s}.parseSseBytesTyped;
         \\const parseSseReaderTyped = {s}.parseSseReaderTyped;
         \\const TypedSseCallback = {s}.TypedSseCallback;
+        \\const Transport = {s}.Transport;
         \\
-    , .{ alias, alias, alias, alias, alias, alias, alias, alias, alias, alias, alias, alias, alias, alias, alias });
+    , .{ alias, alias, alias, alias, alias, alias, alias, alias, alias, alias, alias, alias, alias, alias, alias, alias });
     defer self.allocator.free(exports);
     try self.buffer.appendSlice(self.allocator, exports);
 }
@@ -129,6 +130,9 @@ pub fn generateClientPreamble(self: *UnifiedApiGenerator) !void {
         \\    /// When set, the bearer token comes from the provider instead of `api_key`.
         \\    token_provider: ?TokenProvider = null,
         \\    retry: RetryPolicy = .{},
+        \\    /// When set, every request goes through it rather than through `http`,
+        \\    /// which is then never used.
+        \\    transport: ?Transport = null,
         \\
         \\    /// Optional predicate polled while reading a streaming response body.
         \\    /// When it returns true, a successfully started background watcher interrupts
@@ -279,9 +283,8 @@ pub fn generateClientPreamble(self: *UnifiedApiGenerator) !void {
         \\    }
         \\};
         \\
-        \\fn retryAfterSeconds(io: std.Io, head: *const std.http.Client.Response.Head) ?u32 {
-        \\    var iterator = head.iterateHeaders();
-        \\    while (iterator.next()) |header| {
+        \\fn retryAfterSeconds(io: std.Io, headers: []const std.http.Header) ?u32 {
+        \\    for (headers) |header| {
         \\        if (std.ascii.eqlIgnoreCase(header.name, "retry-after")) {
         \\            const value = std.mem.trim(u8, header.value, " ");
         \\            if (std.fmt.parseInt(u32, value, 10)) |seconds| return seconds else |_| {}
@@ -334,13 +337,20 @@ pub fn generateClientPreamble(self: *UnifiedApiGenerator) !void {
         \\/// as configured by `client.retry`. Each attempt buffers its own body so a
         \\/// discarded response never reaches `response_writer`.
         \\fn fetchFollowingRedirects(client: *Client, method: std.http.Method, uri: std.Uri, headers: []const std.http.Header, payload: ?[]const u8, response_writer: ?*std.Io.Writer) !HttpFetchResult {
-        \\    if (client.retry.max_retries == 0) return fetchOnce(client, method, uri, headers, payload, response_writer);
+        \\    const body: Transport.Body = if (payload) |bytes| .{ .bytes = bytes } else .none;
+        \\    return fetchRequest(client, .{ .method = method, .uri = uri, .headers = headers, .body = body }, response_writer);
+        \\}
+        \\
+        \\/// `fetchFollowingRedirects` for any body, a reader's included. A body read
+        \\/// from a reader cannot be sent again, so its request is never retried.
+        \\fn fetchRequest(client: *Client, request: Transport.Request, response_writer: ?*std.Io.Writer) !HttpFetchResult {
+        \\    if (client.retry.max_retries == 0 or request.body == .reader) return fetchOnce(client, request, response_writer);
         \\    var attempt: u8 = 0;
         \\    while (true) {
         \\        var attempt_body: std.Io.Writer.Allocating = .init(client.allocator);
         \\        defer attempt_body.deinit();
-        \\        const result = try fetchOnce(client, method, uri, headers, payload, if (response_writer != null) &attempt_body.writer else null);
-        \\        if (attempt < client.retry.max_retries and isRetryableStatus(result.status, method)) {
+        \\        const result = try fetchOnce(client, request, if (response_writer != null) &attempt_body.writer else null);
+        \\        if (attempt < client.retry.max_retries and isRetryableStatus(result.status, request.method)) {
         \\            result.deinit(client.allocator);
         \\            attempt += 1;
         \\            if (client.cancel_check) |is_cancelled| {
@@ -355,16 +365,32 @@ pub fn generateClientPreamble(self: *UnifiedApiGenerator) !void {
         \\    }
         \\}
         \\
-        \\/// One request, following up to three redirects when it has no body. The
+        \\/// One request, through the client's transport when it has one.
+        \\fn fetchOnce(client: *Client, request: Transport.Request, response_writer: ?*std.Io.Writer) !HttpFetchResult {
+        \\    const response = if (client.transport) |transport|
+        \\        try transport.fetch(client.allocator, request, response_writer)
+        \\    else
+        \\        try stdFetch(client, request, response_writer);
+        \\    return .{
+        \\        .status = response.status,
+        \\        .headers = response.headers,
+        \\        .header_storage = response.header_storage,
+        \\        .retry_after_seconds = retryAfterSeconds(client.io, response.headers),
+        \\    };
+        \\}
+        \\
+        \\/// The transport of a client that was given none, on its `std.http.Client`.
+        \\/// It follows up to three redirects when the request has no body. The
         \\/// caller's headers, credentials among them, are dropped when a redirect
         \\/// leaves the original origin, since std.http.Client would keep them.
-        \\fn fetchOnce(client: *Client, method: std.http.Method, uri: std.Uri, headers: []const std.http.Header, payload: ?[]const u8, response_writer: ?*std.Io.Writer) !HttpFetchResult {
+        \\fn stdFetch(client: *Client, request: Transport.Request, response_writer: ?*std.Io.Writer) !Transport.Response {
         \\    const allocator = client.allocator;
+        \\    const has_payload = request.body != .none;
         \\    var location_storage: [8 * 1024]u8 = undefined;
         \\    var location_buffer: []u8 = &location_storage;
-        \\    var current_uri = uri;
-        \\    var current_method = method;
-        \\    var current_headers = headers;
+        \\    var current_uri = request.uri;
+        \\    var current_method = request.method;
+        \\    var current_headers = request.headers;
         \\    var remaining_redirects: u8 = 3;
         \\    while (true) {
         \\        // `std.http.Client` sends a body only with a method that it expects
@@ -372,14 +398,14 @@ pub fn generateClientPreamble(self: *UnifiedApiGenerator) !void {
         \\        // method, and some APIs need it -- a DELETE that says what to
         \\        // delete -- so such a body goes out after a head that declares its
         \\        // length among the extra headers.
-        \\        const unexpected_body = payload != null and !current_method.requestHasBody();
+        \\        const unexpected_body = has_payload and !current_method.requestHasBody();
         \\        var length_text: [24]u8 = undefined;
         \\        const extra_headers = if (unexpected_body) blk: {
         \\            const with_length = try allocator.alloc(std.http.Header, current_headers.len + 1);
         \\            @memcpy(with_length[0..current_headers.len], current_headers);
         \\            with_length[current_headers.len] = .{
         \\                .name = "content-length",
-        \\                .value = std.fmt.bufPrint(&length_text, "{d}", .{payload.?.len}) catch unreachable,
+        \\                .value = std.fmt.bufPrint(&length_text, "{d}", .{request.body.len()}) catch unreachable,
         \\            };
         \\            break :blk with_length;
         \\        } else current_headers;
@@ -387,15 +413,15 @@ pub fn generateClientPreamble(self: *UnifiedApiGenerator) !void {
         \\
         \\        var req = try client.http.request(current_method, current_uri, .{ .redirect_behavior = .unhandled, .extra_headers = extra_headers });
         \\        defer req.deinit();
-        \\        if (payload) |body| {
+        \\        if (has_payload) {
         \\            if (unexpected_body) {
         \\                try req.sendBodilessUnflushed();
-        \\                try req.connection.?.writer().writeAll(body);
+        \\                try request.body.writeTo(req.connection.?.writer());
         \\                try req.connection.?.flush();
         \\            } else {
-        \\                req.transfer_encoding = .{ .content_length = body.len };
+        \\                req.transfer_encoding = .{ .content_length = request.body.len() };
         \\                var body_writer = try req.sendBodyUnflushed(&.{});
-        \\                try body_writer.writer.writeAll(body);
+        \\                try request.body.writeTo(&body_writer.writer);
         \\                try body_writer.end();
         \\                try req.connection.?.flush();
         \\            }
@@ -410,7 +436,7 @@ pub fn generateClientPreamble(self: *UnifiedApiGenerator) !void {
         \\        }
         \\        var response = try req.receiveHead(&.{});
         \\        const status = response.head.status;
-        \\        const location = if (payload != null) null else switch (status) {
+        \\        const location = if (has_payload) null else switch (status) {
         \\            .moved_permanently, .found, .see_other, .temporary_redirect, .permanent_redirect => response.head.location,
         \\            else => null,
         \\        };
@@ -450,11 +476,10 @@ pub fn generateClientPreamble(self: *UnifiedApiGenerator) !void {
         \\            h.value = header_storage[offset..][0..next.value.len];
         \\            offset += next.value.len;
         \\        }
-        \\        const result: HttpFetchResult = .{
+        \\        const result: Transport.Response = .{
         \\            .status = status,
         \\            .headers = response_headers,
         \\            .header_storage = header_storage,
-        \\            .retry_after_seconds = retryAfterSeconds(client.io, &response.head),
         \\        };
         \\
         \\        // A 1xx, 204 or 304 response ends with its headers whatever they
@@ -476,7 +501,8 @@ pub fn generateClientPreamble(self: *UnifiedApiGenerator) !void {
         \\            return result;
         \\        }
         \\
-        \\        const writer = response_writer orelse {
+        \\        const wanted = !request.discard_error_body or status.class() == .success;
+        \\        const writer = (if (wanted) response_writer else null) orelse {
         \\            const reader = response.reader(&.{});
         \\            _ = reader.discardRemaining() catch |err| switch (err) {
         \\                error.ReadFailed => return response.bodyErr() orelse err,
@@ -871,6 +897,124 @@ pub fn generateStreamAuthCode(self: *UnifiedApiGenerator) !void {
             \\    return try out.toOwnedSlice();
             \\}
             \\
+            \\/// A writer that parses server-sent events out of what is written to it, a
+            \\/// line at a time, and hands each event to `callback` as it completes, so
+            \\/// that a transport can stream a response into it. What it cannot pass on
+            \\/// -- a callback's error, a line too long, a cancellation -- it keeps in
+            \\/// `failure` and reports to the transport as `error.WriteFailed`.
+            \\fn SseWriter(comptime Callback: type) type {
+            \\    return struct {
+            \\        writer: std.Io.Writer,
+            \\        callback: Callback,
+            \\        cancellation_token: ?*CancellationToken,
+            \\        cancel_check: ?*const fn () bool,
+            \\        line: std.Io.Writer.Allocating,
+            \\        event_data: std.Io.Writer.Allocating,
+            \\        failure: ?anyerror = null,
+            \\        /// `[DONE]` has arrived. Whatever follows it is read and ignored.
+            \\        done: bool = false,
+            \\
+            \\        const Self = @This();
+            \\
+            \\        fn init(allocator: std.mem.Allocator, callback: Callback, cancellation_token: ?*CancellationToken, cancel_check: ?*const fn () bool) Self {
+            \\            return .{
+            \\                // No buffer, so that each event is handed on as soon as
+            \\                // the transport writes its last line.
+            \\                .writer = .{ .vtable = &.{ .drain = drain }, .buffer = &.{} },
+            \\                .callback = callback,
+            \\                .cancellation_token = cancellation_token,
+            \\                .cancel_check = cancel_check,
+            \\                .line = .init(allocator),
+            \\                .event_data = .init(allocator),
+            \\            };
+            \\        }
+            \\
+            \\        fn deinit(self: *Self) void {
+            \\            self.line.deinit();
+            \\            self.event_data.deinit();
+            \\        }
+            \\
+            \\        fn drain(w: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io.Writer.Error!usize {
+            \\            const self: *Self = @alignCast(@fieldParentPtr("writer", w));
+            \\            try self.feed(w.buffered());
+            \\            w.end = 0;
+            \\            var consumed: usize = 0;
+            \\            for (data[0 .. data.len - 1]) |bytes| {
+            \\                try self.feed(bytes);
+            \\                consumed += bytes.len;
+            \\            }
+            \\            const pattern = data[data.len - 1];
+            \\            for (0..splat) |_| try self.feed(pattern);
+            \\            return consumed + pattern.len * splat;
+            \\        }
+            \\
+            \\        fn fail(self: *Self, err: anyerror) std.Io.Writer.Error {
+            \\            self.failure = err;
+            \\            return error.WriteFailed;
+            \\        }
+            \\
+            \\        fn feed(self: *Self, bytes: []const u8) std.Io.Writer.Error!void {
+            \\            if (self.done or bytes.len == 0) return;
+            \\            checkCancellation(self.cancellation_token) catch |err| return self.fail(err);
+            \\            if (self.cancel_check) |is_cancelled| {
+            \\                if (is_cancelled()) return self.fail(error.Cancelled);
+            \\            }
+            \\            var rest = bytes;
+            \\            while (rest.len > 0 and !self.done) {
+            \\                const end = std.mem.indexOfScalar(u8, rest, '\n');
+            \\                const piece = rest[0 .. end orelse rest.len];
+            \\                if (self.line.written().len + piece.len > max_sse_line_size) return self.fail(error.SseLineTooLong);
+            \\                self.line.writer.writeAll(piece) catch |err| return self.fail(err);
+            \\                if (end == null) return;
+            \\                rest = rest[piece.len + 1 ..];
+            \\                self.done = processSseLine(&self.event_data, self.line.written(), self.callback) catch |err| return self.fail(err);
+            \\                self.line.clearRetainingCapacity();
+            \\            }
+            \\        }
+            \\
+            \\        /// Ends the stream: a last line with no newline, then the event it
+            \\        /// may complete.
+            \\        fn finish(self: *Self) !void {
+            \\            if (self.done) return;
+            \\            if (self.line.written().len > 0) {
+            \\                if (try processSseLine(&self.event_data, self.line.written(), self.callback)) return;
+            \\            }
+            \\            _ = try dispatchSseEvent(&self.event_data, self.callback);
+            \\        }
+            \\    };
+            \\}
+            \\
+            \\/// `streamJsonWithExtraHeaders` through a client's transport. The response
+            \\/// is parsed as it arrives; cancellation is noticed each time the transport
+            \\/// hands over more of it, rather than by interrupting a blocked read.
+            \\fn streamThroughTransport(client: *Client, transport: Transport, url: []const u8, uri: std.Uri, headers: []const std.http.Header, payload: []const u8, callback: anytype, cancellation_token: ?*CancellationToken) !void {
+            \\    const allocator = client.allocator;
+            \\    var sse: SseWriter(@TypeOf(callback)) = .init(allocator, callback, cancellation_token, client.cancel_check);
+            \\    defer sse.deinit();
+            \\
+            \\    const start = std.Io.Clock.awake.now(client.io);
+            \\    const response = transport.fetch(allocator, .{
+            \\        .method = .POST,
+            \\        .uri = uri,
+            \\        .headers = headers,
+            \\        .body = .{ .bytes = payload },
+            \\        .discard_error_body = true,
+            \\    }, &sse.writer) catch |err| {
+            \\        const reported = sse.failure orelse err;
+            \\        if (client.http_observer) |obs| {
+            \\            if (obs.onError) |cb| cb(obs.ctx, .POST, url, @errorName(reported));
+            \\        }
+            \\        return reported;
+            \\    };
+            \\    defer response.deinit(allocator);
+            \\    const elapsed_ns = @as(u64, @intCast(start.untilNow(client.io, .awake).nanoseconds));
+            \\    if (client.http_observer) |obs| {
+            \\        if (obs.onResponse) |cb| cb(obs.ctx, .POST, url, response.status, &.{}, "", elapsed_ns);
+            \\    }
+            \\    if (response.status.class() != .success) return error.ResponseError;
+            \\    try sse.finish();
+            \\}
+            \\
             \\fn streamJsonTyped(comptime T: type, client: *Client, path: []const u8, requestBody: anytype, callback: anytype, cancellation_token: ?*CancellationToken) !void {
             \\    return streamJsonTypedWithExtraHeaders(T, client, path, requestBody, callback, cancellation_token, &.{});
             \\}
@@ -904,6 +1048,9 @@ pub fn generateStreamAuthCode(self: *UnifiedApiGenerator) !void {
             \\
             \\    const uri = try std.Uri.parse(url);
             \\    try checkCancellation(cancellation_token);
+            \\    if (client.transport) |transport| {
+            \\        return streamThroughTransport(client, transport, url, uri, headers.items, payload, callback, cancellation_token);
+            \\    }
             \\
             \\    const start = std.Io.Clock.awake.now(client.io);
             \\    var req = client.http.request(.POST, uri, .{

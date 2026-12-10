@@ -375,11 +375,12 @@ pub fn generateEndpointClient(self: *UnifiedApiGenerator, struct_name: []const u
 
 pub fn topLevelNameConflicts(self: *UnifiedApiGenerator, name: []const u8, document: UnifiedDocument) std.mem.Allocator.Error!bool {
     const runtime_names = [_][]const u8{
-        "Client",         "Owned",                     "RawResponse",        "ParseErrorResponse",  "ApiResult",               "HttpObserver",  "CancellationToken",
-        "requestRaw",     "requestRawWithContentType", "getRaw",             "postJsonRaw",         "parseRawResponse",        "getJsonResult", "postJsonResult",
-        "parseSseBytes",  "parseSseReader",            "parseSseBytesTyped", "parseSseReaderTyped", "fetchFollowingRedirects", "fetchOnce",     "HttpFetchResult",
-        "isSameOrigin",   "originPort",                "retryAfterSeconds",  "parseHttpDate",       "isRetryableStatus",       "findHeader",    "OperationInfo",
-        "operation_info", "FormFile",                  "Multipart",
+        "Client",                 "Owned",                     "RawResponse",        "ParseErrorResponse",  "ApiResult",               "HttpObserver",  "CancellationToken",
+        "requestRaw",             "requestRawWithContentType", "getRaw",             "postJsonRaw",         "parseRawResponse",        "getJsonResult", "postJsonResult",
+        "parseSseBytes",          "parseSseReader",            "parseSseBytesTyped", "parseSseReaderTyped", "fetchFollowingRedirects", "fetchOnce",     "HttpFetchResult",
+        "isSameOrigin",           "originPort",                "retryAfterSeconds",  "parseHttpDate",       "isRetryableStatus",       "findHeader",    "OperationInfo",
+        "operation_info",         "FormFile",                  "Multipart",          "Transport",           "fetchRequest",            "stdFetch",      "SseWriter",
+        "streamThroughTransport",
     };
     for (runtime_names) |runtime_name| {
         if (std.mem.eql(u8, name, runtime_name)) return true;

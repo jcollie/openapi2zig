@@ -769,6 +769,8 @@ pub const Client = struct {
     organization: ?[]const u8 = null,
     project: ?[]const u8 = null,
     default_headers: []const std.http.Header = &.{},
+    /// When set, every request goes through it rather than through `http`.
+    transport: ?Transport = null,
 
     pub fn init(allocator: std.mem.Allocator, io: std.Io, api_key: []const u8) Client {
         return .{
@@ -853,6 +855,59 @@ switch (result) {
 var wrapped = try api.pet.get(&client, 1);
 defer wrapped.deinit();
 ```
+
+### Choosing the transport
+
+A client sends its requests with a `std.http.Client` of its own unless it is
+given a `Transport`, a pointer and a vtable with one function, `fetch`, which
+sends a request and receives its response. Setting `client.transport` sends
+every request through it instead, streaming ones included, so an application
+can use another HTTP library, add a proxy or a timeout, or answer requests from
+a script in its tests.
+
+```zig
+const MyTransport = struct {
+    fn transport(self: *MyTransport) api.Transport {
+        return .{ .ptr = self, .vtable = &.{ .fetch = fetch } };
+    }
+
+    fn fetch(
+        ptr: *anyopaque,
+        allocator: std.mem.Allocator,
+        request: api.Transport.Request,
+        body_writer: ?*std.Io.Writer,
+    ) anyerror!api.Transport.Response {
+        const self: *MyTransport = @ptrCast(@alignCast(ptr));
+        // Send request.method to request.uri with request.headers and
+        // request.body, write the response body into body_writer, and
+        // return the status and a copy of the headers.
+        ...
+    }
+};
+
+var mine: MyTransport = .{};
+client.transport = mine.transport();
+```
+
+A transport has to do what the built-in one does:
+
+- follow up to three redirects for a request with no body, and send none of
+  the request's headers, credentials among them, after a redirect to another
+  origin;
+- send a `.none` body as an empty one, framed, on a method such as POST or PUT
+  that normally carries a body;
+- undo any content coding of the response;
+- write the response body into `body_writer`, unless that is null, or
+  `request.discard_error_body` is set and the status is not a 2xx, in which
+  case it reads the body and discards it;
+- copy the response headers into memory from `allocator`, which
+  `Transport.Response.deinit` frees.
+
+Retries, `Retry-After`, the HTTP observer and parsing stay in the generated
+code. A request whose body is read from a reader (`Transport.Body.reader`) is
+never retried, since it cannot be sent twice. A stream through a transport is
+parsed as the transport writes it, and its cancellation is checked at each
+write rather than by interrupting a blocked read.
 
 ## Development
 
