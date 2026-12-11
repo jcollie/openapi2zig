@@ -217,3 +217,19 @@ test "a stream's lines are bounded" {
     var callback: Collect = .{};
     try std.testing.expectError(error.SseLineTooLong, stream(&client, &callback, null));
 }
+
+test "a JSON null where an array is documented reads as an empty array" {
+    const Item = struct { id: i64 };
+    var empty = try sdk.parseBody([]const Item, std.testing.allocator, "null");
+    defer empty.deinit();
+    try std.testing.expectEqual(@as(usize, 0), empty.value.len);
+
+    var some = try sdk.parseBody([]const Item, std.testing.allocator, "[{\"id\":7}]");
+    defer some.deinit();
+    try std.testing.expectEqual(@as(i64, 7), some.value[0].id);
+
+    // A string is not an array, and null is still no string.
+    try std.testing.expectError(error.UnexpectedToken, sdk.parseBody([]const u8, std.testing.allocator, "null"));
+    // Nor is anything else made of a null.
+    try std.testing.expectError(error.UnexpectedToken, sdk.parseBody(Item, std.testing.allocator, "null"));
+}

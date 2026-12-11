@@ -651,9 +651,25 @@ pub fn generateClientPreamble(self: *UnifiedApiGenerator) !void {
         \\    return requestRaw(client, .POST, url, str.written());
         \\}
         \\
+        \\/// Whether `T` is a JSON array: a slice of anything but bytes, which are
+        \\/// a string.
+        \\fn isJsonArray(comptime T: type) bool {
+        \\    const info = @typeInfo(T);
+        \\    return info == .pointer and info.pointer.size == .slice and info.pointer.child != u8;
+        \\}
+        \\
+        \\/// Parses a response body as `T`. A body documented as an array may be a
+        \\/// JSON `null` instead -- a Go server marshals an empty nil slice that
+        \\/// way -- and that is read as an empty array rather than refused.
+        \\pub fn parseBody(comptime T: type, allocator: std.mem.Allocator, body: []const u8) !std.json.Parsed(T) {
+        \\    if (comptime !isJsonArray(T)) return std.json.parseFromSlice(T, allocator, body, .{ .ignore_unknown_fields = true });
+        \\    const parsed = try std.json.parseFromSlice(?T, allocator, body, .{ .ignore_unknown_fields = true });
+        \\    return .{ .arena = parsed.arena, .value = parsed.value orelse &.{} };
+        \\}
+        \\
         \\pub fn parseRawResponse(comptime T: type, raw: RawResponse) !ApiResult(T) {
         \\    if (raw.status.class() != .success) return .{ .api_error = raw };
-        \\    const parsed = std.json.parseFromSlice(T, raw.allocator, raw.body, .{ .ignore_unknown_fields = true }) catch |err| {
+        \\    const parsed = parseBody(T, raw.allocator, raw.body) catch |err| {
         \\        return .{ .parse_error = .{ .raw = raw, .error_name = @errorName(err) } };
         \\    };
         \\    return .{ .ok = .{ .allocator = raw.allocator, .body = raw.body, .parsed = parsed, .headers = raw.headers, .header_storage = raw.header_storage } };
