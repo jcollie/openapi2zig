@@ -137,6 +137,13 @@ pub const CliArgs = struct {
     /// as doc comments -- on each operation and its parameters, and on each
     /// model and its fields -- rather than as plain comments, or not at all.
     doc_comments: bool = false,
+    /// The `User-Agent` a generated client sends unless its `default_headers`
+    /// carry one: the default of its `user_agent` field, which a program can
+    /// still change. Null sends none of the client's own, which leaves the
+    /// standard library's `zig/<version> (std.http)` when the client uses
+    /// `std.http.Client`, and nothing at all through a `Transport` that adds
+    /// none. Some servers refuse a request with no `User-Agent`.
+    user_agent: ?[]const u8 = null,
     /// Declare `operation_info`, a namespace with one `OperationInfo` per
     /// operation: its method and path, its summary, and each parameter's
     /// location, description and allowed values, for a program that has to

@@ -126,6 +126,17 @@ pub fn generateClientPreamble(self: *UnifiedApiGenerator) !void {
         \\    organization: ?[]const u8 = null,
         \\    project: ?[]const u8 = null,
         \\    default_headers: []const std.http.Header = &.{},
+        \\    /// The `User-Agent` sent with every request, unless `default_headers`
+        \\    /// carry one. Null sends none of the client's own.
+        \\    user_agent: ?[]const u8 = 
+    );
+    if (self.args.user_agent) |user_agent| {
+        try self.buffer.print(self.allocator, "\"{f}\"", .{std.zig.fmtString(user_agent)});
+    } else {
+        try self.buffer.appendSlice(self.allocator, "null");
+    }
+    try self.buffer.appendSlice(self.allocator,
+        \\,
         \\    http_observer: ?HttpObserver = null,
         \\    /// When set, the bearer token comes from the provider instead of `api_key`.
         \\    token_provider: ?TokenProvider = null,
@@ -411,7 +422,13 @@ pub fn generateClientPreamble(self: *UnifiedApiGenerator) !void {
         \\        } else current_headers;
         \\        defer if (unexpected_body) allocator.free(extra_headers);
         \\
-        \\        var req = try client.http.request(current_method, current_uri, .{ .redirect_behavior = .unhandled, .extra_headers = extra_headers });
+        \\        // A User-Agent among the headers replaces the standard library's own
+        \\        // rather than going out beside it.
+        \\        var req = try client.http.request(current_method, current_uri, .{
+        \\            .redirect_behavior = .unhandled,
+        \\            .headers = .{ .user_agent = if (hasUserAgent(extra_headers)) .omit else .default },
+        \\            .extra_headers = extra_headers,
+        \\        });
         \\        defer req.deinit();
         \\        if (has_payload) {
         \\            if (unexpected_body) {
@@ -1146,6 +1163,13 @@ pub fn generateStreamAuthCode(self: *UnifiedApiGenerator) !void {
         );
     }
     try self.buffer.appendSlice(self.allocator,
+        \\fn hasUserAgent(headers: []const std.http.Header) bool {
+        \\    for (headers) |header| {
+        \\        if (std.ascii.eqlIgnoreCase(header.name, "user-agent")) return true;
+        \\    }
+        \\    return false;
+        \\}
+        \\
         \\fn appendClientHeaders(allocator: std.mem.Allocator, headers: *std.ArrayList(std.http.Header), client: *Client, content_type: ?[]const u8, accept: []const u8) !void {
         \\    if (content_type) |ct| {
         \\        try headers.append(allocator, .{ .name = "Content-Type", .value = ct });
@@ -1156,6 +1180,10 @@ pub fn generateStreamAuthCode(self: *UnifiedApiGenerator) !void {
         \\    }
         \\    if (client.project) |project| {
         \\        try headers.append(allocator, .{ .name = "OpenAI-Project", .value = project });
+        \\    }
+        \\    if (client.user_agent) |user_agent| {
+        \\        if (!hasUserAgent(client.default_headers))
+        \\            try headers.append(allocator, .{ .name = "User-Agent", .value = user_agent });
         \\    }
         \\    for (client.default_headers) |header| {
         \\        try headers.append(allocator, header);

@@ -201,3 +201,19 @@ test "operation info gives each operation's method, path and parameters" {
     try expectContains(g.client, ".name = \"body\",\n                .field = \"requestBody\",\n                .location = .body,");
     try expectContains(g.client, "        .deprecated = true,\n");
 }
+
+test "user_agent becomes the default of the client's user_agent field" {
+    var gpa = test_utils.createTestAllocator();
+    const allocator = gpa.allocator();
+    defer std.debug.assert(gpa.deinit() == .ok);
+
+    var with = full;
+    with.user_agent = "docs/1.0 \"quoted\"";
+    const named = try generate(allocator, with);
+    defer named.deinit(allocator);
+    try expectContains(named.client, "    user_agent: ?[]const u8 = \"docs/1.0 \\\"quoted\\\"\",\n");
+
+    const unnamed = try generate(allocator, full);
+    defer unnamed.deinit(allocator);
+    try expectContains(unnamed.client, "    user_agent: ?[]const u8 = null,\n");
+}

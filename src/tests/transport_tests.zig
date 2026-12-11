@@ -20,6 +20,8 @@ const FakeTransport = struct {
     failure: ?anyerror = null,
     calls: usize = 0,
     discarded_error_body: bool = false,
+    user_agent: [64]u8 = undefined,
+    user_agent_len: usize = 0,
     request_body: [512]u8 = undefined,
     request_body_len: usize = 0,
 
@@ -42,6 +44,14 @@ const FakeTransport = struct {
         };
         try std.testing.expectEqualStrings("/v1/messages", path);
         try std.testing.expectEqualStrings("Bearer fixture-key", sdk.findHeader(request.headers, "authorization").?);
+        var user_agents: usize = 0;
+        for (request.headers) |header| {
+            if (!std.ascii.eqlIgnoreCase(header.name, "user-agent")) continue;
+            user_agents += 1;
+            @memcpy(self.user_agent[0..header.value.len], header.value);
+            self.user_agent_len = header.value.len;
+        }
+        try std.testing.expect(user_agents <= 1);
         var sent: std.Io.Writer = .fixed(&self.request_body);
         try request.body.writeTo(&sent);
         self.request_body_len = sent.end;
@@ -232,4 +242,22 @@ test "a JSON null where an array is documented reads as an empty array" {
     try std.testing.expectError(error.UnexpectedToken, sdk.parseBody([]const u8, std.testing.allocator, "null"));
     // Nor is anything else made of a null.
     try std.testing.expectError(error.UnexpectedToken, sdk.parseBody(Item, std.testing.allocator, "null"));
+}
+
+test "the client's user_agent is sent, unless default_headers carry one" {
+    var fake: FakeTransport = .{ .responses = &.{.{ .body = "{\"id\":\"one\"}" }} };
+    var client = initClient(&fake);
+    defer client.deinit();
+
+    client.user_agent = null;
+    try create(&client);
+    try std.testing.expectEqual(@as(usize, 0), fake.user_agent_len);
+
+    client.user_agent = "fixture/1.0";
+    try create(&client);
+    try std.testing.expectEqualStrings("fixture/1.0", fake.user_agent[0..fake.user_agent_len]);
+
+    client.default_headers = &.{.{ .name = "user-agent", .value = "chosen/2.0" }};
+    try create(&client);
+    try std.testing.expectEqualStrings("chosen/2.0", fake.user_agent[0..fake.user_agent_len]);
 }
