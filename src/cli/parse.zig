@@ -78,6 +78,7 @@ pub fn parse(allocator: std.mem.Allocator, args: []const [:0]const u8) !ParsedAr
     var parameters_as_struct = false;
     var doc_comments = false;
     var operation_info = false;
+    var extra_query = false;
     var params_suffix: ?[]const u8 = null;
     var operation_names: ?OperationNameMode = null;
     var name_overrides_list = std.ArrayList(OperationNameOverride).empty;
@@ -232,6 +233,8 @@ pub fn parse(allocator: std.mem.Allocator, args: []const [:0]const u8) !ParsedAr
             doc_comments = true;
         } else if (std.mem.eql(u8, arg, "--operation-info")) {
             operation_info = true;
+        } else if (std.mem.eql(u8, arg, "--extra-query")) {
+            extra_query = true;
         } else if (std.mem.eql(u8, arg, "--params-suffix")) {
             i += 1;
             if (i >= args.len) {
@@ -434,6 +437,11 @@ pub fn parse(allocator: std.mem.Allocator, args: []const [:0]const u8) !ParsedAr
             printError("--operation-info has no effect with --runtime-only\n", .{});
             return error.InvalidArguments;
         }
+        if (extra_query) {
+            printUsage();
+            printError("--extra-query has no effect with --runtime-only\n", .{});
+            return error.InvalidArguments;
+        }
         if (params_suffix != null) {
             printUsage();
             printError("--params-suffix has no effect with --runtime-only\n", .{});
@@ -476,6 +484,12 @@ pub fn parse(allocator: std.mem.Allocator, args: []const [:0]const u8) !ParsedAr
     if (params_suffix != null and !parameters_as_struct and !runtime_only) {
         printUsage();
         printError("--params-suffix requires --parameters-as-struct\n", .{});
+        return error.InvalidArguments;
+    }
+
+    if (extra_query and !parameters_as_struct and !runtime_only) {
+        printUsage();
+        printError("--extra-query requires --parameters-as-struct\n", .{});
         return error.InvalidArguments;
     }
 
@@ -613,6 +627,7 @@ pub fn parse(allocator: std.mem.Allocator, args: []const [:0]const u8) !ParsedAr
             .generate_enums = generate_enums,
             .doc_comments = doc_comments,
             .operation_info = operation_info,
+            .extra_query = extra_query,
             .model_naming = model_naming,
             .pagination = pagination,
             .typed_errors = typed_errors,

@@ -385,6 +385,7 @@ pub fn topLevelNameConflicts(self: *UnifiedApiGenerator, name: []const u8, docum
     for (runtime_names) |runtime_name| {
         if (std.mem.eql(u8, name, runtime_name)) return true;
     }
+    if (self.args.extra_query and std.mem.eql(u8, name, "QueryParam")) return true;
 
     if (self.options_name_set.contains(name)) return true;
 

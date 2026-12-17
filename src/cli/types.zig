@@ -149,6 +149,13 @@ pub const CliArgs = struct {
     /// location, description and allowed values, for a program that has to
     /// know them at run time -- a command line built over the client, say.
     operation_info: bool = false,
+    /// Give every parameters struct an `extra_query` field, a slice of
+    /// `QueryParam` sent after the parameters the description declares. It is
+    /// for query parameters the description cannot know about -- filters a
+    /// server builds at run time, such as NetBox's `cf_<name>` custom-field
+    /// filters. Needs `parameters_as_struct`; off by default, so existing
+    /// output is unchanged.
+    extra_query: bool = false,
     /// How component schema names become Zig type names.
     model_naming: model_names.Mode = .raw,
     /// Emit a `Pager` and `...Pages` functions for operations marked `x-ms-pageable`.

@@ -50,6 +50,9 @@ pub fn printUsage() void {
         \\   --force                   Force overwriting output even when unchanged
         \\   --parameters-as-struct    Wrap method parameters in a single options struct
         \\                            instead of individual function arguments
+        \\   --extra-query             Give each parameters struct an extra_query field for
+        \\                            query parameters the spec does not declare.
+        \\                            Requires --parameters-as-struct
         \\   --params-suffix <suffix>  Suffix of each parameters struct's type name
         \\                            (default: Options)
         \\   --operation-names <mode>  preserve: keep operation ids as written (default)

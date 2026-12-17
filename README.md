@@ -145,6 +145,7 @@ The `generate` command reads a JSON or YAML OpenAPI/Swagger document from a loca
 | `--runtime-only`              | Generate only the runtime module. No input spec is required; when `-i` is given it is ignored entirely. Without `--multiple-files`, writes the runtime module to `-o` (default `runtime.zig`). With `--multiple-files`, writes only the runtime file into the output directory (honors `--file-name runtime=...`). Mutually exclusive with `--models-only`, `--runtime-module`, and all client-related options.                                            |
 | `--force`                     | Force overwriting output even when unchanged (skip unchanged-content check).                                                                                                                                                                                                                                                                                                                                                                               |
 | `--parameters-as-struct`      | Wrap the method parameters of each operation in a single `options` struct instead of emitting them as individual function arguments. Optional query parameters become nullable fields defaulting to `null`; required path and query parameters stay non-optional. The request body, when present, remains a separate `requestBody` argument.                                                                                                               |
+| `--extra-query`               | Give every parameters struct an `extra_query: []const QueryParam` field, sent after the declared query parameters, for parameters the description cannot declare — filters a server builds at run time, say. Requires `--parameters-as-struct`.                                                                                                                                                                                                            |
 | `--sdk`                       | Generate a complete SDK repository (sources, build files, docs, CI, examples) into the output directory. Implies `--multiple-files`. See [Generating a full SDK repository](#generating-a-full-sdk-repository). |
 | `--sdk-config <path>`         | SDK config file. Defaults to `<output>/openapi2zig.json`. |
 | `--sdk-name <name>`           | Package name (a lowercase Zig identifier). Required on the first run, when no config file exists yet. |
@@ -245,6 +246,27 @@ defer pets.deinit();
 ```
 
 Required path and query parameters are emitted as non-optional struct fields, and the request body stays a separate `requestBody` argument. The struct is generated alongside the operation and named `<operationId>Options`, so `findPetsByStatus` gets a `findPetsByStatusOptions` you can name explicitly instead of relying on `.{ ... }` inference. Resource wrapper, per-tag, and per-endpoint methods follow the same shape.
+
+**Send query parameters the description does not declare:**
+
+```bash
+openapi2zig generate -i api.json -o api.zig --parameters-as-struct --extra-query
+```
+
+Some servers accept query parameters no description can list, because they exist only at run time: NetBox, for example, filters on each custom field an installation defines as `cf_<name>`. `--extra-query` gives every parameters struct an `extra_query` field, a slice of `QueryParam` that defaults to empty, and each request appends those pairs after the parameters the description declares:
+
+```zig
+var devices = try api.dcim_devices_list(&client, .{
+    .site_id = &.{1},
+    .extra_query = &.{
+        .{ .name = "cf_rack_role", .value = "core" },
+        .{ .name = "cf_rack_role", .value = "edge" },
+    },
+}); // ?site_id=1&cf_rack_role=core&cf_rack_role=edge
+defer devices.deinit();
+```
+
+Names and values are both percent-encoded, and a pair repeated is a key repeated, as with an array parameter. An operation whose only parameter is its request body has no parameters struct and so no `extra_query`. If the description already declares a parameter called `extra_query`, that keeps the name and the extra field becomes `extra_query_`.
 
 **Generate only endpoints and models for selected tags:**
 

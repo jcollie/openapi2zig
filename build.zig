@@ -495,6 +495,28 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&b.addRunArtifact(provider_tests).step);
     }
 
+    // --extra-query, compiled and run against a transport that records the
+    // URI each request is sent to.
+    const extra_query_fixture = b.addRunArtifact(exe);
+    extra_query_fixture.addArgs(&.{ "generate", "--parameters-as-struct", "--extra-query", "--doc-comments", "-i" });
+    extra_query_fixture.addFileArg(b.path("openapi/v3.0/regression-extra-query.json"));
+    extra_query_fixture.addArg("-o");
+    const extra_query_source = extra_query_fixture.addOutputFileArg("extra_query.zig");
+    const extra_query_module = b.createModule(.{
+        .root_source_file = b.path("src/tests/compile_extra_query_fixture.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    extra_query_module.addImport("extra_query_fixture", b.createModule(.{
+        .root_source_file = extra_query_source,
+        .target = target,
+        .optimize = optimize,
+    }));
+    const extra_query_tests = b.addTest(.{ .root_module = extra_query_module });
+    const extra_query_test_step = b.step("test-extra-query", "Compile and run a client generated with --extra-query");
+    extra_query_test_step.dependOn(&b.addRunArtifact(extra_query_tests).step);
+    test_step.dependOn(extra_query_test_step);
+
     const composition_fixture = b.addRunArtifact(exe);
     composition_fixture.addArgs(&.{ "generate", "-i" });
     composition_fixture.addFileArg(b.path("openapi/v3.1/regression-streaming-composition.json"));
@@ -563,6 +585,8 @@ pub fn build(b: *std.Build) void {
         &.{ "--resource-wrappers", "paths", "--pagination", "--typed-errors" },
         &.{ "--resource-wrappers", "none", "--pagination", "--typed-errors", "--model-naming", "namespaced", "--parameters-as-struct" },
         &.{ "--resource-wrappers", "none", "--multiple-clients", "PerTag", "--model-naming", "namespaced", "--parameters-as-struct" },
+        &.{ "--resource-wrappers", "paths", "--parameters-as-struct", "--extra-query", "--doc-comments" },
+        &.{ "--resource-wrappers", "none", "--multiple-clients", "PerTag", "--parameters-as-struct", "--extra-query" },
     };
     for (odata_variants) |variant| {
         const odata_fixture = b.addRunArtifact(exe);
@@ -590,6 +614,7 @@ pub fn build(b: *std.Build) void {
     const odata_split_variants = [_][]const []const u8{
         &.{ "--resource-wrappers", "none", "--parameters-as-struct", "--model-naming", "namespaced", "--pagination", "--typed-errors", "--string-enums" },
         &.{ "--resource-wrappers", "paths" },
+        &.{ "--resource-wrappers", "none", "--parameters-as-struct", "--extra-query" },
     };
     for (odata_split_variants) |variant| {
         const split_fixture = b.addRunArtifact(exe);

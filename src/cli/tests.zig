@@ -789,6 +789,35 @@ test "parse generate defaults parameters-as-struct to false" {
     try std.testing.expect(!parsed.args.parameters_as_struct);
 }
 
+test "parse generate supports extra-query with parameters-as-struct" {
+    const argv = [_][:0]const u8{ "openapi2zig", "generate", "-i", "openapi.json", "--parameters-as-struct", "--extra-query" };
+
+    var parsed = try parse(std.testing.allocator, &argv);
+    defer parsed.deinit(std.testing.allocator);
+
+    try std.testing.expect(parsed.args.extra_query);
+}
+
+test "parse generate defaults extra-query to false" {
+    const argv = [_][:0]const u8{ "openapi2zig", "generate", "-i", "openapi.json", "--parameters-as-struct" };
+
+    var parsed = try parse(std.testing.allocator, &argv);
+    defer parsed.deinit(std.testing.allocator);
+
+    try std.testing.expect(!parsed.args.extra_query);
+}
+
+test "parse generate rejects extra-query without a parameters struct" {
+    const cases = [_][]const [:0]const u8{
+        // The field lives on the parameters struct, so there has to be one.
+        &.{ "openapi2zig", "generate", "-i", "openapi.json", "--extra-query" },
+        &.{ "openapi2zig", "generate", "--runtime-only", "--extra-query" },
+    };
+    for (cases) |argv| {
+        try std.testing.expectError(error.InvalidArguments, parse(std.testing.allocator, argv));
+    }
+}
+
 test "parse generate defaults the naming options" {
     const argv = [_][:0]const u8{ "openapi2zig", "generate", "-i", "openapi.json" };
 

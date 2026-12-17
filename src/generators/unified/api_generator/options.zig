@@ -187,7 +187,77 @@ pub fn generateOptionsType(self: *UnifiedApiGenerator, operation: Operation, met
             try self.buffer.appendSlice(self.allocator, ",\n");
         }
     }
+    if (self.hasExtraQuery(operation)) {
+        const field_name = try self.extraQueryFieldNameAlloc(operation, method, path);
+        defer self.allocator.free(field_name);
+        if (self.args.doc_comments) {
+            try self.buffer.appendSlice(self.allocator,
+                \\    /// Query parameters the description does not declare, sent after
+                \\    /// the ones it does, in order, each name and value percent-encoded.
+                \\
+            );
+        }
+        try self.buffer.appendSlice(self.allocator, "    ");
+        try self.appendFieldIdentifier(field_name);
+        try self.buffer.appendSlice(self.allocator, ": []const QueryParam = &.{},\n");
+    }
     try self.buffer.appendSlice(self.allocator, "};\n\n");
+}
+
+/// Whether an operation's parameters struct carries an `extra_query` field:
+/// `--extra-query` is on, and the operation has a parameters struct at all,
+/// which it does only when it declares a parameter other than its body.
+pub fn hasExtraQuery(self: *UnifiedApiGenerator, operation: Operation) bool {
+    if (!self.args.extra_query or !self.args.parameters_as_struct) return false;
+    const params = operation.parameters orelse return false;
+    for (params) |param| {
+        if (param.location != .body) return true;
+    }
+    return false;
+}
+
+/// The name of the `extra_query` field in an operation's parameters struct:
+/// `extra_query`, with underscores added until no declared parameter's field
+/// has the same name, so a description with a real parameter of that name
+/// keeps it.
+pub fn extraQueryFieldNameAlloc(self: *UnifiedApiGenerator, operation: Operation, method: []const u8, path: []const u8) ![]const u8 {
+    var name: []u8 = try self.allocator.dupe(u8, "extra_query");
+    errdefer self.allocator.free(name);
+    const params = operation.parameters orelse return name;
+    var taken = true;
+    while (taken) {
+        taken = false;
+        for (params, 0..) |param, i| {
+            if (param.location == .body) continue;
+            const field_name = try self.optionsFieldNameAlloc(operation, method, path, i);
+            defer self.allocator.free(field_name);
+            if (std.mem.eql(u8, field_name, name)) {
+                taken = true;
+                break;
+            }
+        }
+        if (taken) {
+            const longer = try std.fmt.allocPrint(self.allocator, "{s}_", .{name});
+            self.allocator.free(name);
+            name = longer;
+        }
+    }
+    return name;
+}
+
+/// Emit the loop that appends an operation's `extra_query` pairs to the
+/// request URI. It goes after the declared query parameters and before any
+/// fragment, and relies on the `uri_buf` and `first_query` the caller has
+/// declared.
+pub fn appendExtraQuery(self: *UnifiedApiGenerator, operation: Operation, method: []const u8, path: []const u8) !void {
+    if (!self.hasExtraQuery(operation)) return;
+    const field_name = try self.extraQueryFieldNameAlloc(operation, method, path);
+    defer self.allocator.free(field_name);
+    try self.buffer.appendSlice(self.allocator, "    for (options.");
+    try self.appendFieldIdentifier(field_name);
+    try self.buffer.appendSlice(self.allocator, ") |item| {\n");
+    try self.buffer.appendSlice(self.allocator, "        try appendQueryPair(&uri_buf.writer, &first_query, item.name, item.value);\n");
+    try self.buffer.appendSlice(self.allocator, "    }\n");
 }
 
 /// Emit individual `requestBody` arguments for body parameters, used after

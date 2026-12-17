@@ -61,6 +61,18 @@ pub fn generateRuntimeReexports(self: *UnifiedApiGenerator) !void {
 }
 
 pub fn generateClientPreamble(self: *UnifiedApiGenerator) !void {
+    if (self.args.extra_query and self.args.parameters_as_struct) {
+        try self.buffer.appendSlice(self.allocator,
+            \\
+            \\/// A query parameter the description does not declare, for a parameters
+            \\/// struct's `extra_query`. Both halves are percent-encoded when sent.
+            \\pub const QueryParam = struct {
+            \\    name: []const u8,
+            \\    value: []const u8,
+            \\};
+            \\
+        );
+    }
     try self.buffer.appendSlice(self.allocator,
         \\
         \\/// Supplies the bearer token for each request, for example one that refreshes

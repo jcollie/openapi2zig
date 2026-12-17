@@ -592,7 +592,9 @@ pub fn generateFunctionBodyDirect(self: *UnifiedApiGenerator, method: []const u8
         }
     }
 
-    var has_query_param = false;
+    // An operation with extra query parameters may get some even when it
+    // declares none of its own.
+    var has_query_param = self.hasExtraQuery(operation);
     if (operation.parameters) |parameters| {
         for (parameters) |parameter| {
             if (parameter.location == .query) {
@@ -647,6 +649,7 @@ pub fn generateFunctionBodyDirect(self: *UnifiedApiGenerator, method: []const u8
                 }
             }
         }
+        try self.appendExtraQuery(operation, method, path);
         if (query_info.fragment.len > 0) {
             const escaped_fragment = try escapeZigString(self.allocator, query_info.fragment);
             defer self.allocator.free(escaped_fragment);

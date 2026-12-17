@@ -842,3 +842,52 @@ test "multi-valued query parameters are written as a repeated key" {
     try std.testing.expect(std.mem.indexOf(u8, code, "for (value) |element| {") != null);
     try std.testing.expect(std.mem.indexOf(u8, code, "try appendQueryPair(writer, first_query, name, element);") != null);
 }
+
+test "without extra_query the parameters struct and query building are unchanged" {
+    var gpa = test_utils.createTestAllocator();
+    const allocator = gpa.allocator();
+    defer std.debug.assert(gpa.deinit() == .ok);
+
+    var document = try buildFixture(allocator);
+    defer document.deinit(allocator);
+
+    var generator = UnifiedApiGenerator.init(allocator, .{
+        .input_path = "fixture.json",
+        .parameters_as_struct = true,
+        .resource_wrappers = .none,
+    });
+    defer generator.deinit();
+
+    const code = try generator.generate(document);
+    defer allocator.free(code);
+
+    try std.testing.expect(std.mem.indexOf(u8, code, "extra_query") == null);
+    try std.testing.expect(std.mem.indexOf(u8, code, "QueryParam = struct") == null);
+}
+
+test "extra_query adds a field to every parameters struct and nothing else" {
+    var gpa = test_utils.createTestAllocator();
+    const allocator = gpa.allocator();
+    defer std.debug.assert(gpa.deinit() == .ok);
+
+    var document = try buildFixture(allocator);
+    defer document.deinit(allocator);
+
+    var generator = UnifiedApiGenerator.init(allocator, .{
+        .input_path = "fixture.json",
+        .parameters_as_struct = true,
+        .extra_query = true,
+        .resource_wrappers = .none,
+    });
+    defer generator.deinit();
+
+    const code = try generator.generate(document);
+    defer allocator.free(code);
+
+    try std.testing.expect(std.mem.indexOf(u8, code, "pub const QueryParam = struct {") != null);
+    try std.testing.expect(std.mem.indexOf(u8, code, "pub const listPetsOptions = struct {\n    limit: ?i64 = null,\n    status: ?[]const u8 = null,\n    extra_query: []const QueryParam = &.{},\n};") != null);
+    // A header-only operation still gets the field, and sends it.
+    try std.testing.expect(std.mem.indexOf(u8, code, "pub const searchOptions = struct {\n    @\"X-Request-Id\": ?[]const u8 = null,\n    extra_query: []const QueryParam = &.{},\n};") != null);
+    // createPet takes only a body, so it has no struct to put the field on.
+    try std.testing.expect(std.mem.indexOf(u8, code, "createPetOptions") == null);
+}
